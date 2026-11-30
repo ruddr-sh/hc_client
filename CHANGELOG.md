@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2
+
+- `ScratchCore` runs on macOS as on Linux. `stop` waits for its core with
+  `kill(pid, 0)` instead of `/proc`, and kills a core still running after
+  10 seconds, one that never answers `hc server stop` included, where it
+  used to wait on it forever. `start` keeps its sockets within the system's
+  own limit, 103 bytes on macOS and 107 on Linux, moving them to a short
+  folder when its temporary folder is too long.
+
 ## 0.4.1
 
 - `hcSocketPath` finds the core's socket without `XDG_RUNTIME_DIR`, as hc

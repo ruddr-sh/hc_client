@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import '../socket_path.dart';
@@ -26,9 +28,10 @@ final class ScratchCore {
     final directory = await Directory.systemTemp.createTemp('hc.');
     final root = directory.path;
     // hc puts its holder's socket beside the core's, as
-    // `<session>.holder.<8 hex>.sock`, and a Unix socket path holds at most
-    // 107 bytes: a long temporary folder gets its sockets in /dev/shm.
-    final runtime = '$root/r'.length + _socketsLength <= 107
+    // `<session>.holder.<8 hex>.sock`, and refuses a socket path longer than
+    // the system takes: a long temporary folder gets its sockets in a short
+    // one.
+    final runtime = utf8.encode('$root/r').length + _socketsLength <= _maxSocket
         ? await Directory('$root/r').create()
         : await Directory(_shortTemp).createTemp('hc.');
     final environment = {
@@ -81,6 +84,14 @@ final class ScratchCore {
   /// `/herdr-core/s.holder.0123abcd.sock`.
   static const _socketsLength = 34;
 
+  /// The longest path a Unix socket takes, as hc counts it: `sun_path` less
+  /// its NUL, 108 bytes on Linux, 104 on macOS.
+  static int get _maxSocket =>
+      Platform.isLinux || Platform.isAndroid ? 107 : 103;
+
+  /// How long [stop] gives the core to stop before it kills it.
+  static const _grace = Duration(seconds: 10);
+
   final List<Directory> _directories;
   final Map<String, String> _environment;
   final String _hc;
@@ -115,27 +126,54 @@ final class ScratchCore {
     pid = (await hc(['server', 'status']))['pid'] as int;
   }
 
-  /// Stops this core and its programs, then removes its folders.
+  /// Stops this core and its programs, then removes its folders. A core
+  /// still running after 10 seconds is killed.
   Future<void> stop() async {
     final pid = this.pid;
     if (pid != null) {
-      await Process.run(
+      final deadline = DateTime.now().add(_grace);
+      final stopping = await Process.start(
         _hc,
         ['server', 'stop'],
         environment: _environment,
         includeParentEnvironment: false,
       );
-      final deadline = DateTime.now().add(const Duration(seconds: 10));
-      while (Directory('/proc/$pid').existsSync() &&
-          DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-      if (Directory('/proc/$pid').existsSync()) {
+      unawaited(stopping.stdout.drain<void>());
+      unawaited(stopping.stderr.drain<void>());
+      // `hc server stop` returns once the core has closed its connection, so
+      // it waits forever on a core that never answers.
+      await stopping.exitCode.timeout(
+        deadline.difference(DateTime.now()),
+        onTimeout: () {
+          stopping.kill(ProcessSignal.sigkill);
+          return -1;
+        },
+      );
+      if (!await _gone(pid, deadline)) {
         Process.killPid(pid, ProcessSignal.sigkill);
+        await _gone(pid, DateTime.now().add(const Duration(seconds: 2)));
       }
     }
     await _remove(_directories);
   }
+
+  /// Whether [pid] has ended by [deadline].
+  static Future<bool> _gone(int pid, DateTime deadline) async {
+    while (_running(pid)) {
+      if (DateTime.now().isAfter(deadline)) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    return true;
+  }
+
+  /// Whether [pid] is still a process: `kill(pid, 0)`, which Linux and
+  /// macOS both answer, where `/proc` is Linux's alone.
+  static bool _running(int pid) => _kill(pid, 0) == 0;
+
+  static final _kill = DynamicLibrary.process()
+      .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
+        'kill',
+      );
 
   static Future<void> _remove(List<Directory> directories) async {
     for (final directory in directories) {
