@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1
+
+- `hcSocketPath` finds the core's socket without `XDG_RUNTIME_DIR`, as hc
+  does: in `/run/user/<uid>` when that folder exists, such as on a Linux ssh
+  login, else in the session's state folder,
+  `$XDG_STATE_HOME/herdr-core/<session>/<session>.sock`, or under
+  `~/.local/state` without `XDG_STATE_HOME`, as on macOS. It no longer
+  throws there. Paths with `HC_SOCKET` or `XDG_RUNTIME_DIR` are unchanged.
+- `ScratchCore.socketPath` follows the same rule; a scratch core still sets
+  `XDG_RUNTIME_DIR`, so its socket stays in a short folder of its own.
+
 ## 0.4.0
 
 - `HcViewer.input`: a sizing viewer types into its terminal as a terminal

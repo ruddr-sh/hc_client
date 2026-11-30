@@ -54,8 +54,8 @@ import 'package:hc_client/hc_client.dart';
 
 Future<void> main() async {
   final gateway = HcGateway(
-    // HC_SOCKET, else $XDG_RUNTIME_DIR/herdr-core/<HC_SESSION>.sock, as hc
-    // itself finds its core.
+    // Where hc itself finds its core: HC_SOCKET, else under
+    // $XDG_RUNTIME_DIR, else under its state folder, as on macOS.
     socketPath: hcSocketPath(Platform.environment),
     // Follow only the terminals that carry these labels; leave it out to
     // follow them all.

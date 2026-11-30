@@ -8,6 +8,6 @@ export 'src/frame.dart';
 export 'src/gateway.dart';
 export 'src/mirror.dart';
 export 'src/notification.dart';
-export 'src/socket_path.dart';
+export 'src/socket_path.dart' show hcSocketPath;
 export 'src/terminal.dart';
 export 'src/viewer.dart';

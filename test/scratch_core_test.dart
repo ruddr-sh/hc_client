@@ -2,6 +2,8 @@
 @Timeout(Duration(minutes: 2))
 library;
 
+import 'dart:io';
+
 import 'package:hc_client/hc_client.dart';
 import 'package:test/test.dart';
 
@@ -18,6 +20,13 @@ void main() {
       core = await ScratchCore.start();
       addTearDown(core.stop);
       gateway = await followingGateway(core);
+    });
+
+    test('then its socket lies in a runtime folder of its own, as its '
+        'XDG_RUNTIME_DIR says: never the login\'s, nor its state.', () {
+      expect(File(core.socketPath).existsSync(), isTrue);
+      expect(core.socketPath, endsWith('/herdr-core/s.sock'));
+      expect(core.socketPath, isNot(startsWith('/run/user/')));
     });
 
     group(

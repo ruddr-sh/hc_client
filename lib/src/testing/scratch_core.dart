@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../socket_path.dart';
+
 /// A real hc core of its own for a test: its own `HC_SESSION` and XDG
 /// folders in a new temporary folder, started with a clean environment,
 /// and stopped by [stop]. It never reaches your own core: every `hc`
@@ -86,8 +88,9 @@ final class ScratchCore {
   /// The core process this scratch core started.
   int? pid;
 
-  String get socketPath =>
-      '${_environment['XDG_RUNTIME_DIR']}/herdr-core/$_session.sock';
+  /// Its socket, in a runtime folder of its own that its `XDG_RUNTIME_DIR`
+  /// names, short enough for a Unix socket's path.
+  String get socketPath => hcSocketPath(_environment);
 
   /// The `hc` this core runs.
   String get hcBinary => _hc;
