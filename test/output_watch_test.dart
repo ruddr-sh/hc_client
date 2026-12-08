@@ -295,6 +295,26 @@ void main() {
     });
   });
 
+  group('Given a gateway following t1, a terminal that keeps printing,', () {
+    late HcGateway gateway;
+
+    setUp(() async {
+      core.terminals = [demoRecord('t1')];
+      gateway = await connectedGateway(core);
+    });
+
+    test(
+      'when a watch is cancelled after t1 printed 300 times, '
+      'then as few callbacks wake on its cancel as after one print.',
+      () async {
+        final afterOne = await callbacksOnCancel(gateway, waits, prints: 1);
+        final afterMany = await callbacksOnCancel(gateway, waits, prints: 300);
+
+        expect(afterMany, afterOne);
+      },
+    );
+  });
+
   group('Given a gateway following t1 and t2, watching neither,', () {
     late HcGateway gateway;
 
@@ -343,6 +363,43 @@ Future<HcGateway> connectedGateway(FakeHcCore core) async {
   gateway.start();
   await resync;
   return gateway;
+}
+
+/// How many callbacks wake when a watch on t1 is cancelled while hc holds
+/// its wait, after hc answered [prints] of its waits with a print: those the
+/// watch left waiting on its end, and those that end it.
+Future<int> callbacksOnCancel(
+  HcGateway gateway,
+  HcWaits waits, {
+  required int prints,
+}) async {
+  var ran = 0;
+  final counted = Zone.current.fork(
+    specification: ZoneSpecification(
+      run: <R>(self, parent, zone, f) {
+        ran++;
+        return parent.run(zone, f);
+      },
+      runUnary: <R, T>(self, parent, zone, f, arg) {
+        ran++;
+        return parent.runUnary(zone, f, arg);
+      },
+      runBinary: <R, T1, T2>(self, parent, zone, f, arg1, arg2) {
+        ran++;
+        return parent.runBinary(zone, f, arg1, arg2);
+      },
+    ),
+  );
+  final watch = counted.run(
+    () => gateway.watchOutput('t1', quiet: const Duration(milliseconds: 1)),
+  );
+  for (var print = 0; print < prints; print++) {
+    (await waits.next()).answer('output');
+  }
+  await waits.next();
+  final before = ran;
+  await untilDone(watch.cancel(), 'the watch to end');
+  return ran - before;
 }
 
 /// [watch]'s changes as they come.

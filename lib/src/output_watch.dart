@@ -67,7 +67,12 @@ final class HcOutputWatch {
   final Duration hold;
 
   final _changes = StreamController<HcOutputChange>.broadcast(sync: true);
-  final _cancelled = Completer<void>();
+  var _cancelled = false;
+
+  /// What the watch waits on now, a call, a pause or the connection, which
+  /// [cancel] ends: one at a time, dropped once it ends, so nothing is left
+  /// waiting on the watch's end.
+  Completer<Object?>? _wake;
   late final Future<void> _done;
   var _printing = false;
   int? _lastOutputMs;
@@ -89,7 +94,10 @@ final class HcOutputWatch {
   /// Ends the watch. Its last call stays with hc until hc answers it, at
   /// most [hold] later.
   Future<void> cancel() {
-    if (!_cancelled.isCompleted) _cancelled.complete();
+    if (!_cancelled) {
+      _cancelled = true;
+      _wake?.complete(_cancelledMark);
+    }
     return _done;
   }
 
@@ -102,7 +110,7 @@ final class HcOutputWatch {
   Future<void> _run() async {
     try {
       watching:
-      while (!_cancelled.isCompleted) {
+      while (!_cancelled) {
         if (!_gateway.connected) {
           await _untilConnected();
           continue;
@@ -110,7 +118,7 @@ final class HcOutputWatch {
         if (_printing) {
           // One call every [quiet], however much the terminal prints.
           await _pause(quiet);
-          if (_cancelled.isCompleted) break;
+          if (_cancelled) break;
         }
         final String? reason;
         try {
@@ -158,15 +166,13 @@ final class HcOutputWatch {
   /// hc's reason for answering a wait for the terminal's next print, held
   /// for up to [holdFor]; null once the watch is cancelled.
   Future<String?> _nextPrint(Duration holdFor) async {
-    final answer = _gateway.call('terminal.wait', {
-      'terminal': terminal,
-      'output': '',
-      'timeout': holdFor.inMicroseconds / Duration.microsecondsPerSecond,
-    }, timeout: holdFor + _margin);
-    final result = await Future.any<Object?>([
-      answer,
-      _cancelled.future.then((_) => _cancelledMark),
-    ]);
+    final result = await _untilCancelled(
+      _gateway.call('terminal.wait', {
+        'terminal': terminal,
+        'output': '',
+        'timeout': holdFor.inMicroseconds / Duration.microsecondsPerSecond,
+      }, timeout: holdFor + _margin),
+    );
     if (identical(result, _cancelledMark)) return null;
     return result is Map && result['reason'] is String
         ? result['reason'] as String
@@ -174,6 +180,18 @@ final class HcOutputWatch {
   }
 
   static const _cancelledMark = Object();
+
+  /// What [work] gives, or [_cancelledMark] once the watch is cancelled,
+  /// whichever comes first.
+  Future<Object?> _untilCancelled(Future<Object?> work) async {
+    final wake = _wake = Completer<Object?>();
+    if (_cancelled) wake.complete(_cancelledMark);
+    try {
+      return await Future.any([work, wake.future]);
+    } finally {
+      _wake = null;
+    }
+  }
 
   void _stopped() {
     if (!_printing) return;
@@ -195,13 +213,14 @@ final class HcOutputWatch {
     }
   }
 
-  Future<void> _pause(Duration duration) {
+  Future<void> _pause(Duration duration) async {
     final elapsed = Completer<void>();
     final timer = Timer(duration, elapsed.complete);
-    return Future.any([
-      elapsed.future,
-      _cancelled.future,
-    ]).whenComplete(timer.cancel);
+    try {
+      await _untilCancelled(elapsed.future);
+    } finally {
+      timer.cancel();
+    }
   }
 
   Future<void> _untilConnected() async {
@@ -210,9 +229,7 @@ final class HcOutputWatch {
       if (up && !connected.isCompleted) connected.complete();
     });
     try {
-      if (!_gateway.connected) {
-        await Future.any([connected.future, _cancelled.future]);
-      }
+      if (!_gateway.connected) await _untilCancelled(connected.future);
     } finally {
       await subscription.cancel();
     }

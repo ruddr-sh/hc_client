@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1
+
+- `HcOutputWatch` no longer leaves a listener on its own end for each call
+  and each pause. A watch on a terminal that kept printing gathered one of
+  each every quiet time, about 17,000 of each a day at the default 5 s,
+  held until the watch ended. It now waits on one thing at a time, which
+  `cancel` ends, and lets it go when it ends.
+
 ## 0.5.0
 
 - `HcGateway.watchOutput`: when a terminal starts printing (`HcPrinting`),
