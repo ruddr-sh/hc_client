@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+
+- `HcGateway.watchOutput`: when a terminal starts printing (`HcPrinting`),
+  and when it has printed nothing for a quiet time, 5 s by default
+  (`HcQuiet`, with when it last printed). hc 0.1.18 reports nothing of a
+  terminal's output, so the watch waits for the terminal's next print with
+  `terminal.wait`. A quiet terminal costs one call that hc holds for up to
+  3 minutes, then another. A printing one costs a short call every quiet
+  time, however much it prints. Only the terminals named are watched. A
+  watch asks again after a reconnect, and ends when its terminal finishes,
+  on `cancel`, or when the gateway stops.
+
 ## 0.4.2
 
 - `ScratchCore` runs on macOS as on Linux. `stop` waits for its core with

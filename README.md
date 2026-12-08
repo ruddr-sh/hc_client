@@ -29,6 +29,10 @@ and it depends only on the Dart SDK.
   It never types or resizes, whatever the terminal's other viewers do.
   Attached with a `size`, a viewer sizes the terminal instead, types into it
   as a person would, and takes no output.
+- **`watchOutput`**, when a terminal starts printing and when it stops, for
+  the terminals you name: `HcPrinting`, then `HcQuiet` with when it last
+  printed. hc reports nothing of a terminal's output itself, so the watch
+  asks it with `terminal.wait`.
 - **`HcConnection`**, one framed connection to a core: JSON-RPC requests, and
   the event subscription on its own channel, with credit.
 - **Typed errors.** `HcException` carries hc's stable `kind`, such as
@@ -123,6 +127,36 @@ hc takes them as a person typing. The viewer becomes the one whose size
 counts, as after `resize`, and `send` and `keys` into the terminal wait until
 the typing pauses, 3 s by default. So send named keys as bytes too: a key
 sent with `keys` lands after what was typed after it.
+
+To know when a terminal prints, as a list of terminals marks one that printed
+while you looked away:
+
+```dart
+final watch = gateway.watchOutput(shell.address);
+watch.changes.listen((change) {
+  switch (change) {
+    case HcPrinting(:final atMs):
+      print('it started printing at $atMs');
+    case HcQuiet(:final lastOutputMs):
+      print('it stopped; it last printed at $lastOutputMs');
+  }
+});
+```
+
+What the watch costs and misses:
+- **Cost.** A quiet terminal costs one call that hc holds for up to 3 minutes,
+  then another. A printing one costs a short call every 5 s, however much it
+  prints. Only the terminals you name are watched, and a watch never types
+  into its terminal or marks anything seen.
+- **`HcQuiet` comes late.** It arrives 5 to 10 s after the last print, and
+  the time it gives can be up to 5 s early. Set `quiet` to change the 5 s.
+- **Blocked or error.** A program that reports either through OSC 7501
+  counts as quiet until it prints again.
+- **Gaps.** What a terminal prints while the gateway is disconnected, or
+  printed before the watch started, isn't seen.
+
+The watch asks again after a reconnect, and ends when its terminal finishes,
+on `cancel()`, or when the gateway stops.
 
 `example/hc_client_example.dart` follows a core's terminals and prints each
 status as it changes: `dart run example/hc_client_example.dart app=demo`.

@@ -7,6 +7,8 @@ import 'mirror.dart';
 import 'notification.dart';
 import 'terminal.dart';
 
+part 'output_watch.dart';
+
 /// A lasting connection to an hc core: typed calls on its terminals, and a
 /// mirror of the terminals carrying [filter]'s labels that equals hc's
 /// after every event, reconnect and core restart.
@@ -64,6 +66,7 @@ final class HcGateway {
   var _synced = false;
   final _firstTry = Completer<bool>();
   var _failures = 0;
+  final _watches = <HcOutputWatch>{};
 
   /// The terminals in the scope, by address, as of the last event. While
   /// disconnected, the last view hc gave.
@@ -97,11 +100,33 @@ final class HcGateway {
   /// Stops reconnecting and closes the connection.
   Future<void> stop() async {
     _stopped = true;
+    final watches = [for (final watch in _watches) watch.cancel()];
     if (!_firstTry.isCompleted) _firstTry.complete(_synced);
     (_connection ?? _opening)?.close('the gateway stopped');
     final wake = _wake;
     if (wake != null && !wake.isCompleted) wake.complete();
     await _loop;
+    await Future.wait(watches);
+  }
+
+  /// Watches [terminal]'s output: [HcOutputWatch.changes] says when it starts
+  /// printing and when it has printed nothing for [quiet]. A gateway watches
+  /// no terminal's output until asked, and then only that terminal's.
+  ///
+  /// The watch asks hc again once the gateway reconnects, and ends when the
+  /// gateway stops.
+  HcOutputWatch watchOutput(
+    String terminal, {
+    Duration quiet = const Duration(seconds: 5),
+    Duration hold = const Duration(minutes: 3),
+  }) {
+    if (_stopped) throw StateError('the gateway stopped');
+    if (quiet <= Duration.zero || hold <= Duration.zero) {
+      throw ArgumentError('quiet and hold must be longer than zero');
+    }
+    final watch = HcOutputWatch._(this, terminal, quiet, hold);
+    _watches.add(watch);
+    return watch;
   }
 
   /// `terminal.run`: starts [argv] in a new terminal. The gateway adds no
