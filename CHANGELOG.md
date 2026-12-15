@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3
+
+- `FakeHcCore.start` puts its socket in a short folder of its own, in
+  `/dev/shm` or else `/tmp`, when a socket in the temporary folder would
+  take more than the system's limit for a Unix socket's path, 107 bytes on
+  Linux and 103 on macOS, as `ScratchCore` does. A run with a long
+  `TMPDIR` used to fail at `start`. `stop` removes the folder.
+
 ## 0.5.2
 
 - `FakeHcCore` sends hc's `heartbeat {seq}` on each subscriber's event

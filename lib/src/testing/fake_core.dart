@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../frame.dart';
+import 'short_socket.dart';
 
 /// An in-process stand-in for an hc core on a Unix socket: it shakes hands,
 /// answers `events.subscribe` with [seq] and [terminals], then sends hc's
@@ -16,18 +17,26 @@ import '../frame.dart';
 final class FakeHcCore {
   FakeHcCore._(this._directory, this.socketPath);
 
-  /// Starts a core whose socket is in a new temporary folder.
+  /// Starts a core whose socket is in a new temporary folder, or in a new
+  /// short one when the temporary folder is too long for a Unix socket's
+  /// path.
   static Future<FakeHcCore> start({
     int generation = 1,
     List<String> features = const ['framed', 'events', 'status'],
   }) async {
-    final directory = await Directory.systemTemp.createTemp('hc.');
-    final core = FakeHcCore._(directory, '${directory.path}/core.sock')
+    var directory = await Directory.systemTemp.createTemp('hc.');
+    if (utf8.encode('${directory.path}/$_socketName').length > maxSocketPath) {
+      await directory.delete();
+      directory = await Directory(shortTemp).createTemp('hc.');
+    }
+    final core = FakeHcCore._(directory, '${directory.path}/$_socketName')
       ..generation = generation
       ..features = features;
     await core.listen();
     return core;
   }
+
+  static const _socketName = 'core.sock';
 
   final Directory _directory;
   final String socketPath;

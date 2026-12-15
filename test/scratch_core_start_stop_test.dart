@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:hc_client/testing.dart';
 import 'package:test/test.dart';
 
+import 'support/temp.dart';
+
 /// Starts and stops real hc cores of the test's own: `dart test -P hc`.
 void main() {
   group('Given a scratch core,', () {
@@ -75,7 +77,12 @@ void main() {
         late ScratchCore core;
 
         setUpAll(() async {
-          folder = longTemp(length);
+          // A scratch core's root is `<folder>/hc.<random>`, and its
+          // longest socket the holder's.
+          folder = longTemp(
+            length,
+            tail: '/r/herdr-core/s.holder.01234567.sock',
+          );
           addTearDown(() => folder.delete(recursive: true));
           core = await IOOverrides.runZoned(
             ScratchCore.start,
@@ -95,19 +102,6 @@ void main() {
       });
     }
   });
-}
-
-/// A new temporary folder where a scratch core's sockets take [length]
-/// bytes: its root is `<folder>/hc.<random>`, and the longest socket
-/// `<root>/r/herdr-core/s.holder.<8 hex>.sock`.
-Directory longTemp(int length) {
-  final probe = Directory('/tmp').createTempSync('hc.');
-  final random = probe.path.length - '/tmp/hc.'.length;
-  probe.deleteSync();
-  const after = '/r/herdr-core/s.holder.01234567.sock';
-  // `/tmp/l.<pad><random>/hc.<random>` and [after].
-  final pad = length - after.length - '/tmp/l.'.length - '/hc.'.length;
-  return Directory('/tmp').createTempSync('l.${'p' * (pad - 2 * random)}');
 }
 
 /// Whether [pid] is still a process.

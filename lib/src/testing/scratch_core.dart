@@ -4,6 +4,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import '../socket_path.dart';
+import 'short_socket.dart';
 
 /// A real hc core of its own for a test: its own `HC_SESSION` and XDG
 /// folders in a new temporary folder, started with a clean environment,
@@ -31,9 +32,10 @@ final class ScratchCore {
     // `<session>.holder.<8 hex>.sock`, and refuses a socket path longer than
     // the system takes: a long temporary folder gets its sockets in a short
     // one.
-    final runtime = utf8.encode('$root/r').length + _socketsLength <= _maxSocket
+    final runtime =
+        utf8.encode('$root/r').length + _socketsLength <= maxSocketPath
         ? await Directory('$root/r').create()
-        : await Directory(_shortTemp).createTemp('hc.');
+        : await Directory(shortTemp).createTemp('hc.');
     final environment = {
       'HOME': '$root/home',
       'PATH': '/usr/local/bin:/usr/bin:/bin',
@@ -78,16 +80,8 @@ final class ScratchCore {
 
   static const _session = 's';
 
-  static String get _shortTemp =>
-      Directory('/dev/shm').existsSync() ? '/dev/shm' : '/tmp';
-
   /// `/herdr-core/s.holder.0123abcd.sock`.
   static const _socketsLength = 34;
-
-  /// The longest path a Unix socket takes, as hc counts it: `sun_path` less
-  /// its NUL, 108 bytes on Linux, 104 on macOS.
-  static int get _maxSocket =>
-      Platform.isLinux || Platform.isAndroid ? 107 : 103;
 
   /// How long [stop] gives the core to stop before it kills it.
   static const _grace = Duration(seconds: 10);
