@@ -6,9 +6,10 @@ import 'dart:typed_data';
 import '../frame.dart';
 
 /// An in-process stand-in for an hc core on a Unix socket: it shakes hands,
-/// answers `events.subscribe` with [seq] and [terminals], and `terminal.list`
-/// from [terminals], and lets a test push event-channel lines and stream
-/// frames, drop connections and restart, at exact points.
+/// answers `events.subscribe` with [seq] and [terminals], then sends hc's
+/// heartbeat every [heartbeat], answers `terminal.list` from [terminals],
+/// and lets a test push event-channel lines and stream frames, drop
+/// connections and restart, at exact points.
 ///
 /// It speaks the wire format as the real core does; this package's
 /// scratch-core tests check the gateway against the real one.
@@ -47,6 +48,13 @@ final class FakeHcCore {
 
   /// Accepts the subscription call but keeps its reply pending.
   bool holdSubscribeReply = false;
+
+  /// How often a subscriber gets hc's `heartbeat {seq}` on its event
+  /// channel, from its subscribe reply on: every 15 s, as hc sends it. A
+  /// gateway following a quiet core so stays on its connection, as it does
+  /// on hc's, rather than taking it for dead after its heartbeat timeout
+  /// and subscribing again.
+  Duration heartbeat = const Duration(seconds: 15);
 
   /// A frame sent in the same write as the `hello` reply, after its newline.
   HcFrame? afterHello;
@@ -162,6 +170,12 @@ final class FakeHcClient {
   var subscribed = false;
   var closed = false;
 
+  /// Sends the core's heartbeat, from the subscribe reply on.
+  Timer? _beat;
+
+  /// The heartbeats sent to the client.
+  var heartbeats = 0;
+
   final _done = Completer<void>();
 
   /// Completes when this side observes the connection close.
@@ -200,6 +214,7 @@ final class FakeHcClient {
   void drop() {
     if (closed) return;
     closed = true;
+    _beat?.cancel();
     _socket.destroy();
     _done.complete();
   }
@@ -306,6 +321,16 @@ final class FakeHcClient {
         }),
         for (final line in _core.afterSubscribeReply) _line(line),
       ]);
+      if (!closed) {
+        _beat ??= Timer.periodic(_core.heartbeat, (_) {
+          heartbeats++;
+          pushLine({
+            'jsonrpc': '2.0',
+            'method': 'heartbeat',
+            'params': {'seq': _core.seq},
+          });
+        });
+      }
       _core._subscribed.add(this);
       return;
     }

@@ -396,6 +396,29 @@ void main() {
     },
   );
 
+  test(
+    'Given a gateway with a 1 s heartbeat timeout following a core that sends nothing but its heartbeat every 50 ms, '
+    'when 30 heartbeats pass, 1.5 s, '
+    'then it is still on its first connection.',
+    () async {
+      core.heartbeat = const Duration(milliseconds: 50);
+      final subscriber = core.nextSubscriber();
+      await connectedGateway(
+        core,
+        heartbeatTimeout: const Duration(seconds: 1),
+      );
+      final client = await subscriber;
+
+      await until(
+        () => client.heartbeats >= 30,
+        within: const Duration(seconds: 10),
+        what: '30 heartbeats on the first connection',
+      );
+
+      expect(core.connections, 1);
+    },
+  );
+
   group('Given no core at the socket path,', () {
     setUp(() async {
       await core.down();

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2
+
+- `FakeHcCore` sends hc's `heartbeat {seq}` on each subscriber's event
+  channel, every 15 s from its subscribe reply on, as hc does; `heartbeat`
+  sets how often. A gateway following a quiet fake used to take it for
+  dead after its `heartbeatTimeout`, 45 s by default, and subscribe again,
+  and the snapshot that came with it could pass a test whose change never
+  arrived. It now stays on its connection, as it does on hc's.
+  `FakeHcClient.heartbeats` counts the ones sent.
+
 ## 0.5.1
 
 - `HcOutputWatch` no longer leaves a listener on its own end for each call
