@@ -196,6 +196,56 @@ void main() {
     },
   );
 
+  group('Given a gateway following a scratch core,', () {
+    late ScratchCore core;
+    late HcGateway gateway;
+
+    setUpAll(() async {
+      core = await ScratchCore.start();
+      addTearDown(core.stop);
+      gateway = await followingGateway(core);
+    });
+
+    group(
+      'when the core restarts across acrossRestart, '
+      'and a program is run as the gateway loses it,',
+      () {
+        late HcTerminal ran;
+        late Map<String, HcTerminal> snapshot;
+
+        setUpAll(() async {
+          final running = gateway.connectedChanges
+              .firstWhere((live) => !live)
+              .then(
+                (_) => gateway.run(
+                  argv: sleeper,
+                  cwd: core.home,
+                  labels: {...demo, 'demo.held': 'yes'},
+                ),
+              );
+          running.ignore();
+          await untilDone(gateway.acrossRestart(core.restart), 'the restart');
+          ran = await untilDone(running, 'the run');
+          snapshot = await snapshotOf(core);
+        });
+
+        test('then the program runs on the restarted core.', () {
+          expect(snapshot[ran.address]?.live, isTrue);
+        });
+
+        test('then it runs there once.', () {
+          expect(
+            [
+              for (final terminal in snapshot.values)
+                if (terminal.labels['demo.held'] == 'yes') terminal.address,
+            ],
+            [ran.address],
+          );
+        });
+      },
+    );
+  });
+
   group('Given a gateway connected to a scratch core,', () {
     late ScratchCore core;
     late HcGateway gateway;

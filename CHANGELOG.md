@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+- `HcGateway.acrossRestart` runs a restart of the core, such as `hc update`,
+  and holds the calls that find no core meanwhile. A call made while
+  disconnected, or refused because the core is stopping, waits for the next
+  connection and goes to the core that answers there, instead of throwing
+  `HcUnavailableException` at once. The calls are held until the restart
+  ends and the gateway is connected, 30 s after it by default. A call whose
+  connection went before its answer still throws, `sent` true, as hc may
+  have done it. `HcGateway.restarting` says whether calls are held. Outside
+  a restart, nothing changes.
+
 ## 0.5.4
 
 - `HcGateway.send` waits 75 s by default, `HcGateway.sendTimeout`, up from

@@ -33,6 +33,9 @@ and it depends only on the Dart SDK.
   the terminals you name: `HcPrinting`, then `HcQuiet` with when it last
   printed. hc reports nothing of a terminal's output itself, so the watch
   asks it with `terminal.wait`.
+- **`acrossRestart`**, a restart of the core that no call fails for. It runs
+  what restarts it, such as `hc update`, and the calls that find no core
+  meanwhile wait for the next one.
 - **`HcConnection`**, one framed connection to a core: JSON-RPC requests, and
   the event subscription on its own channel, with credit.
 - **Typed errors.** `HcException` carries hc's stable `kind`, such as

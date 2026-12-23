@@ -91,6 +91,73 @@ final class HcGateway {
   /// Whether the mirror is live, each time that changes.
   Stream<bool> get connectedChanges => _connectedChanges.stream;
 
+  /// The restart [acrossRestart] holds the calls over; null for none.
+  Completer<void>? _restart;
+
+  /// Completes as the gateway next connects, or stops: what a call held
+  /// over a restart waits for.
+  Completer<void>? _next;
+
+  /// Whether calls are held over a restart ([acrossRestart]): until the
+  /// gateway is connected again, a core that doesn't answer is on its way
+  /// back.
+  bool get restarting => _restart != null;
+
+  /// Runs [restart], which restarts the core, and holds the calls that
+  /// find none meanwhile: made while disconnected, a call waits for the
+  /// next connection and goes to the core that answers there, where it
+  /// would have thrown [HcUnavailableException] at once. So does a call the
+  /// core refuses because it's stopping or restarting, which hc never
+  /// began. A call's own timeout counts from when it's sent.
+  ///
+  /// [restart] completes once the core runs again, as `hc update` and
+  /// `hc server restart` do. The calls are held until then, and on until
+  /// the gateway is connected, [within] later at most: a call still held
+  /// then throws as ever, `sent` false. This completes with what [restart]
+  /// gave, or its error, once they're held no more.
+  ///
+  /// A call sent before the connection went still throws with `sent` true:
+  /// hc may have done it, so it's never sent twice.
+  ///
+  /// Throws [StateError] while another restart is under way, or once the
+  /// gateway stopped.
+  Future<T> acrossRestart<T>(
+    Future<T> Function() restart, {
+    Duration within = const Duration(seconds: 30),
+  }) async {
+    if (_stopped) throw StateError('the gateway stopped');
+    if (_restart != null) throw StateError('a restart is already under way');
+    final held = _restart = Completer<void>();
+    try {
+      return await restart();
+    } finally {
+      if (!connected && !_stopped) {
+        await _nextConnection().timeout(within, onTimeout: () {});
+      }
+      _restart = null;
+      held.complete();
+    }
+  }
+
+  Future<void> _nextConnection() => (_next ??= Completer<void>()).future;
+
+  void _tellNext() {
+    _next?.complete();
+    _next = null;
+  }
+
+  /// The live connection, waited for while a restart is under way: another
+  /// than [refused], the one whose core refused a call as it stopped. Null
+  /// once there's none to wait for.
+  Future<HcConnection?> _afterRestart([HcConnection? refused]) async {
+    HcConnection? live() =>
+        identical(_connection, refused) ? null : _connection;
+    while (_restart != null && !_stopped && live() == null) {
+      await Future.any([_nextConnection(), _restart!.future]);
+    }
+    return live();
+  }
+
   /// Starts connecting in the background.
   void start() {
     if (_loop != null) throw StateError('the gateway is already running');
@@ -105,6 +172,7 @@ final class HcGateway {
     (_connection ?? _opening)?.close('the gateway stopped');
     final wake = _wake;
     if (wake != null && !wake.isCompleted) wake.complete();
+    _tellNext();
     await _loop;
     await Future.wait(watches);
   }
@@ -284,9 +352,9 @@ final class HcGateway {
     int history = 0,
     String? caller,
     Duration timeout = defaultTimeout,
-  }) {
-    final connection = _connection;
-    if (connection == null) return Future.error(_notConnected);
+  }) async {
+    final connection = _connection ?? await _afterRestart();
+    if (connection == null) throw _notConnected;
     return connection.attach(
       terminal,
       size: size,
@@ -315,16 +383,39 @@ final class HcGateway {
   static const sendTimeout = Duration(seconds: 75);
 
   /// Calls [method] on the live connection. Throws [HcUnavailableException]
-  /// while disconnected, and [HcException] for hc's errors.
+  /// while disconnected, unless a restart holds it ([acrossRestart]), and
+  /// [HcException] for hc's errors.
   Future<Object?> call(
     String method,
     Map<String, Object?> params, {
     Duration timeout = defaultTimeout,
-  }) {
-    final connection = _connection;
-    if (connection == null) return Future.error(_notConnected);
-    return connection.call(method, params, timeout: timeout);
+  }) async {
+    var connection = _connection ?? await _afterRestart();
+    while (connection != null) {
+      try {
+        return await connection.call(method, params, timeout: timeout);
+      } on HcException catch (error) {
+        if (!restarting || !_stopping(error)) rethrow;
+        final after = await _afterRestart(connection);
+        if (after == null) rethrow;
+        connection = after;
+      }
+    }
+    throw _notConnected;
   }
+
+  /// Whether hc refused a call because its core is stopping or restarting,
+  /// so it began none of it. Its other `unavailable` errors don't tell: one
+  /// says the operation may already have completed.
+  static bool _stopping(HcException error) =>
+      error.kind == 'unavailable' && _stoppingWords.any(error.message.contains);
+
+  /// How hc says so, in `the core is stopping`, `the core is restarting`
+  /// and `no holder: the core is stopping or restarting`.
+  static const _stoppingWords = [
+    'the core is stopping',
+    'the core is restarting',
+  ];
 
   static const _notConnected = HcUnavailableException(
     'the gateway is not connected to hc',
@@ -349,6 +440,7 @@ final class HcGateway {
         _changes.add(_mirror.replace(subscription.seq, subscription.terminals));
         if (!_firstTry.isCompleted) _firstTry.complete(true);
         _connectedChanges.add(true);
+        _tellNext();
         _log(
           'connected to hc ${connection.hello.version} at $socketPath: '
           '${subscription.terminals.length} terminals at seq '
