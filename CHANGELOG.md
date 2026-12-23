@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0
+
+- `HcGateway.typist` and `HcConnection.typist` give an `HcTypist`, which
+  types into a terminal with the words and their Enter apart: `paste`, then
+  `enter` or nothing, then `close`. `terminal.send` presses its Enter 200 ms
+  after its paste whatever happened meanwhile, so a dialog that opens in
+  between takes that Enter as its answer. With a typist, a program looks at
+  the terminal in between and decides. hc takes its words as what a terminal
+  answers by itself (AUTOMATIC_INPUT, hc 0.1.18 on), so they leave the
+  terminal's size alone, and no `send` or `keys` waits for them as for a
+  person's typing.
+- `HcGateway.send` takes `onlyIf`, hc's own `if`: `idle` or `working`. Any
+  other status is refused with `status_mismatch`, nothing typed. Before a
+  typist, `onlyIf: 'idle'` sends as usual to a program at rest, and for one at
+  work waits for someone's unfinished draft and refuses.
+- For tests of a typist, `FakeHcClient.typed` holds the AUTOMATIC_INPUT
+  frames a client sent, as `inputs` holds a sizing viewer's.
+  `FakeHcCore.onTyped` runs as each comes and can hold the CLOSE that
+  follows, and a call can answer with a `FakeHcReply`, its result and the
+  frames after it, such as the paint of the channel it opens.
+
 ## 0.6.1
 
 - The repository moved to `ruddr-sh/hc_client`, and the package's links

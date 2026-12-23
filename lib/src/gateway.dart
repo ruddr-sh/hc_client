@@ -241,12 +241,16 @@ final class HcGateway {
 
   /// `terminal.send`: pastes [text] and presses Enter. hc refuses a blocked
   /// program with `blocked`. With [caller], another terminal sends it, and
-  /// hc wraps it as from that one (`<hc from="t7">…</hc>`). It waits
-  /// [sendTimeout] unless told otherwise.
+  /// hc wraps it as from that one (`<hc from="t7">…</hc>`). With [onlyIf],
+  /// `idle` or `working`, hc types nothing unless that is the program's
+  /// status once it could type, a person's unfinished draft waited for, and
+  /// refuses with `status_mismatch`. It waits [sendTimeout] unless told
+  /// otherwise.
   Future<HcSendResult> send(
     String terminal,
     String text, {
     String? caller,
+    String? onlyIf,
     Duration timeout = sendTimeout,
   }) async => HcSendResult.fromJson(
     _map(
@@ -254,6 +258,7 @@ final class HcGateway {
         'terminal': terminal,
         'text': text,
         'caller': ?caller,
+        'if': ?onlyIf,
       }, timeout: timeout),
     ),
   );
@@ -362,6 +367,21 @@ final class HcGateway {
       caller: caller,
       timeout: timeout,
     );
+  }
+
+  /// `terminal.attach`, to type into [terminal], on the live connection,
+  /// with the words and their Enter apart, which [send] presses 200 ms after
+  /// them whatever happened meanwhile. Nothing is typed until the typist is
+  /// told to, so whatever this throws, nothing went in. See
+  /// [HcConnection.typist] and [HcTypist].
+  Future<HcTypist> typist(
+    String terminal, {
+    String? caller,
+    Duration within = const Duration(seconds: 10),
+  }) async {
+    final connection = _connection ?? await _afterRestart();
+    if (connection == null) throw _notConnected;
+    return connection.typist(terminal, caller: caller, within: within);
   }
 
   /// How long a call waits for hc's answer unless told otherwise: `run`

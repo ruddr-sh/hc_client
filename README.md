@@ -29,6 +29,9 @@ and it depends only on the Dart SDK.
   It never types or resizes, whatever the terminal's other viewers do.
   Attached with a `size`, a viewer sizes the terminal instead, types into it
   as a person would, and takes no output.
+- **`typist`**, a paste and its Enter apart. `send` presses Enter 200 ms after
+  its paste whatever happened meanwhile, even on a dialog that opened. With a
+  typist you look at the terminal in between, then press it or don't.
 - **`watchOutput`**, when a terminal starts printing and when it stops, for
   the terminals you name: `HcPrinting`, then `HcQuiet` with when it last
   printed. hc reports nothing of a terminal's output itself, so the watch
@@ -130,6 +133,24 @@ hc takes them as a person typing. The viewer becomes the one whose size
 counts, as after `resize`, and `send` and `keys` into the terminal wait until
 the typing pauses, 3 s by default. So send named keys as bytes too: a key
 sent with `keys` lands after what was typed after it.
+
+To type a message and look again before its Enter, so that it never answers a
+permission the agent asked for meanwhile:
+
+```dart
+final typist = await gateway.typist(agent.address);
+typist.paste('Explain this repository.');
+await Future<void>.delayed(const Duration(milliseconds: 200));
+final now = await gateway.get(agent.address);
+if (now.status?.state != 'blocked') typist.enter();
+final took = await typist.close(); // whether hc took all of it
+```
+
+hc takes a typist's words as what a terminal answers by itself, not as a
+person's keys. They change no size, and no `send` or `keys` waits for them.
+But a typist does less than `send`: it doesn't wait for someone's unfinished
+draft, refuse a blocked program or wrap another terminal's message, and what
+another client sends between its paste and its Enter joins its words.
 
 To know when a terminal prints, as a list of terminals marks one that printed
 while you looked away:

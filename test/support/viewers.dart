@@ -38,17 +38,19 @@ final class Watched {
 }
 
 /// What a core answers `terminal.attach` with: [channel], [terminal]'s
-/// record, and whether resize notifications come, as for a watching viewer
-/// unless told otherwise.
+/// record, whether resize notifications come, as for a watching viewer
+/// unless told otherwise, and whether it takes automatic input, as hc does
+/// from 0.1.18 on.
 Map<String, Object?> attachResult(
   int channel,
   Map<String, Object?> terminal, {
   bool resizeNotifications = true,
+  bool automaticInput = true,
 }) => {
   'channel': channel,
   'terminal': terminal,
   'resize_notifications': resizeNotifications,
-  'automatic_input': true,
+  'automatic_input': automaticInput,
 };
 
 HcFrame outputFrame(int channel, String text) =>

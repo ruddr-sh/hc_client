@@ -4,9 +4,9 @@ import 'dart:typed_data';
 import 'errors.dart';
 
 /// The kinds of hc frames. The client uses DATA (calls on channel 0, and a
-/// viewer's output and input on its own), CREDIT, CLOSE and, for a viewer,
-/// RESIZE; it never sends the others, which carry a terminal emulator's
-/// focus, display facts and automatic replies.
+/// viewer's output and input on its own), CREDIT, CLOSE, for a viewer,
+/// RESIZE, and for a typist, AUTOMATIC_INPUT; it never sends the others,
+/// which carry a terminal emulator's focus and display facts.
 abstract final class HcFrameKind {
   static const data = 0;
   static const credit = 1;

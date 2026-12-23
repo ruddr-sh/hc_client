@@ -70,7 +70,8 @@ final class FakeHcCore {
 
   /// Answers every call but `events.subscribe`: a result, or throws a
   /// [FakeHcError] for an error reply. A future holds the reply until it
-  /// completes. Returning [noReply] sends nothing.
+  /// completes. A [FakeHcReply] is a result with frames after it. Returning
+  /// [noReply] sends nothing.
   Object? Function(String method, Map<String, Object?> params) onCall =
       (method, params) => throw FakeHcError('unknown_method', method);
 
@@ -83,6 +84,11 @@ final class FakeHcCore {
   /// Whether a client's CLOSE on a stream channel is answered with one, as
   /// hc does once it let the viewer go.
   bool echoClose = true;
+
+  /// Runs as AUTOMATIC_INPUT comes, a typist's, with its stream channel and
+  /// its bytes. hc answers a client's CLOSE once what came before it went to
+  /// the program: a future holds that answer until it completes.
+  FutureOr<void> Function(int channel, Uint8List bytes)? onTyped;
 
   /// The event channel the subscribe reply names.
   static const eventChannel = 1;
@@ -155,6 +161,16 @@ final class FakeHcCore {
   }
 }
 
+/// A call's result, and the frames sent in the same write after its reply,
+/// before [FakeHcCore.afterReply]'s: a viewer's first ones, on the channel
+/// the result names.
+final class FakeHcReply {
+  FakeHcReply(this.result, {this.after = const []});
+
+  final Object? result;
+  final List<HcFrame> after;
+}
+
 /// An error reply with this `data.kind`.
 final class FakeHcError {
   FakeHcError(this.kind, this.message);
@@ -205,6 +221,14 @@ final class FakeHcClient {
   /// The DATA frames the client sent on each stream channel: a sizing
   /// viewer's input, frame by frame.
   final inputs = <int, List<Uint8List>>{};
+
+  /// The AUTOMATIC_INPUT frames the client sent on each stream channel: what
+  /// a typist types, frame by frame.
+  final typed = <int, List<Uint8List>>{};
+
+  /// What [FakeHcCore.onTyped] still does with what was typed on each
+  /// stream channel, which its CLOSE is answered after.
+  final _taking = <int, Future<void>>{};
 
   /// The DATA bytes sent to the client on the event channel.
   var sent = 0;
@@ -266,7 +290,12 @@ final class FakeHcClient {
       } else if (frame.channel != 0 && frame.kind == HcFrameKind.close) {
         closes.add(frame.channel);
         if (_core.echoClose) {
-          _write([HcFrame(frame.channel, HcFrameKind.close, Uint8List(0))]);
+          final echo = HcFrame(frame.channel, HcFrameKind.close, Uint8List(0));
+          if (_taking.remove(frame.channel) case final taking?) {
+            unawaited(taking.then((_) => _write([echo])));
+          } else {
+            _write([echo]);
+          }
         }
       } else if (frame.kind == HcFrameKind.resize &&
           frame.payload.length == 4) {
@@ -278,6 +307,16 @@ final class FakeHcClient {
         ));
       } else if (frame.channel != 0 && frame.kind == HcFrameKind.data) {
         (inputs[frame.channel] ??= []).add(frame.payload);
+      } else if (frame.channel != 0 &&
+          frame.kind == HcFrameKind.automaticInput) {
+        (typed[frame.channel] ??= []).add(frame.payload);
+        if (_core.onTyped?.call(frame.channel, frame.payload)
+            case final Future<void> taking) {
+          final before = _taking[frame.channel];
+          _taking[frame.channel] = before == null
+              ? taking
+              : Future.wait([before, taking]);
+        }
       } else if (frame.channel == 0 && frame.kind == HcFrameKind.data) {
         _onCall(
           (jsonDecode(utf8.decode(frame.payload)) as Map)
@@ -386,8 +425,14 @@ final class FakeHcClient {
       return;
     }
     if (identical(result, FakeHcCore.noReply)) return;
+    final reply = result is FakeHcReply ? result : FakeHcReply(result);
     _write([
-      HcFrame.rpc({'jsonrpc': '2.0', 'id': message['id'], 'result': result}),
+      HcFrame.rpc({
+        'jsonrpc': '2.0',
+        'id': message['id'],
+        'result': reply.result,
+      }),
+      ...reply.after,
       ...?_core.afterReply[method],
     ]);
   }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'errors.dart';
 import 'frame.dart';
 import 'notification.dart';
+import 'paste_mode.dart';
 import 'terminal.dart';
 import 'viewer.dart';
 
@@ -72,10 +73,13 @@ final class HcConnection {
   final _opens = <int, void Function(Object? result)>{};
   final _channels = <int, _Channel>{};
   final _viewers = <int, HcViewer>{};
+  final _typists = <int, HcTypist>{};
 
-  /// The viewers this client closed, until hc's CLOSE says it let them go:
-  /// what hc sent before that is dropped.
-  final _closing = <int, Completer<void>>{};
+  /// The viewers and typists this client closed, until hc's CLOSE says it
+  /// let them go: what hc sent before that is dropped. Each completes with
+  /// whether that CLOSE answers the client's own, rather than telling the
+  /// program's end, or the connection going first.
+  final _closing = <int, Completer<bool>>{};
   final _done = Completer<void>();
   Completer<Object?>? _hello;
   var _framed = false;
@@ -187,43 +191,112 @@ final class HcConnection {
         );
       }
     }
-    HcViewer? viewer;
+    return _attach(
+      {
+        'terminal': terminal,
+        if (size == null) ...{
+          'observe': true,
+          'resize_notifications': true,
+          'history': history,
+          // hc needs a viewer's size, but a watching one's never counts.
+          'cols': 80,
+          'rows': 24,
+        } else ...{
+          'observe': false,
+          'cols': size.cols,
+          'rows': size.rows,
+        },
+        'caller': ?caller,
+      },
+      timeout,
+      (channel, result) {
+        final record = result['terminal'];
+        return _viewers[channel] = HcViewer._(
+          this,
+          channel,
+          record is Map ? record.cast<String, Object?>() : const {},
+          sizing: size != null,
+          resizeNotifications: result['resize_notifications'] == true,
+        );
+      },
+    );
+  }
+
+  /// `terminal.attach`, to type into [terminal] and decide on Enter apart,
+  /// where `terminal.send` pastes and presses Enter in one call: see
+  /// [HcTypist].
+  ///
+  /// It completes once hc painted the terminal, which says whether its
+  /// program asks for bracketed paste. Nothing is typed by then, so whatever
+  /// it throws, nothing went in: [HcException] as hc refuses, such as
+  /// `not_found` or `finished`; [HcProtocolException] for a core that takes
+  /// no automatic input there, or whose paint never ended [within] it; and
+  /// [HcUnavailableException] as [call] does.
+  ///
+  /// [caller] names the terminal calling, if one does: hc refuses one that
+  /// attaches to itself.
+  Future<HcTypist> typist(
+    String terminal, {
+    String? caller,
+    Duration within = const Duration(seconds: 10),
+  }) async {
+    final watch = Stopwatch()..start();
+    final typist = await _attach(
+      {
+        'terminal': terminal,
+        'observe': false,
+        // hc sizes a terminal to no side of 0, and a viewer that comes back
+        // never counts until it's active, which automatic input isn't: so
+        // the terminal keeps its size, whoever else is attached.
+        'resumed': true,
+        'cols': 0,
+        'rows': 0,
+        'caller': ?caller,
+      },
+      within,
+      (channel, result) {
+        if (result['automatic_input'] != true) {
+          throw FormatException('hc takes no automatic input into $terminal');
+        }
+        return _typists[channel] = HcTypist._(this, channel);
+      },
+    );
+    try {
+      await typist._painted.future.timeout(
+        within - watch.elapsed,
+        onTimeout: () => throw HcProtocolException(
+          'hc sent no whole paint of $terminal in ${within.inMilliseconds} ms',
+        ),
+      );
+    } catch (_) {
+      unawaited(typist.close());
+      rethrow;
+    }
+    return typist;
+  }
+
+  /// Calls `terminal.attach` with [params], and gives what [open] makes of
+  /// the channel hc's answer opens.
+  Future<T> _attach<T extends Object>(
+    Map<String, Object?> params,
+    Duration timeout,
+    T Function(int channel, Map<Object?, Object?> result) open,
+  ) async {
+    T? opened;
     Object? failure;
     var abandoned = false;
     try {
       await _call(
         'terminal.attach',
-        {
-          'terminal': terminal,
-          if (size == null) ...{
-            'observe': true,
-            'resize_notifications': true,
-            'history': history,
-            // hc needs a viewer's size, but a watching one's never counts.
-            'cols': 80,
-            'rows': 24,
-          } else ...{
-            'observe': false,
-            'cols': size.cols,
-            'rows': size.rows,
-          },
-          'caller': ?caller,
-        },
+        params,
         timeout,
         opens: (result) {
           if (result is! Map || result['channel'] is! int) return;
           final channel = result['channel'] as int;
           // An answer that came after the call gave up: no one watches it.
           if (abandoned) return unawaited(_closeViewer(channel));
-          final record = result['terminal'];
           try {
-            viewer = _viewers[channel] = HcViewer._(
-              this,
-              channel,
-              record is Map ? record.cast<String, Object?>() : const {},
-              sizing: size != null,
-              resizeNotifications: result['resize_notifications'] == true,
-            );
+            opened = open(channel, result);
           } on FormatException catch (error) {
             failure = HcProtocolException(error.message);
             unawaited(_closeViewer(channel));
@@ -235,7 +308,7 @@ final class HcConnection {
       rethrow;
     }
     if (failure case final failure?) throw failure;
-    return viewer ??
+    return opened ??
         (throw const HcProtocolException(
           'terminal.attach answered without a channel',
         ));
@@ -345,8 +418,18 @@ final class HcConnection {
     if (closing != null) {
       if (frame.kind == HcFrameKind.close) {
         _closing.remove(frame.channel);
-        closing.complete();
+        // hc answers a client's CLOSE with a bare one, and tells a
+        // program's end with why.
+        closing.complete(frame.payload.isEmpty);
       }
+      return;
+    }
+    if (_typists[frame.channel] case final typist?) {
+      if (frame.kind == HcFrameKind.data) {
+        credits[frame.channel] =
+            (credits[frame.channel] ?? 0) + frame.payload.length;
+      }
+      typist._onFrame(frame);
       return;
     }
     final viewer = _viewers[frame.channel];
@@ -403,14 +486,32 @@ final class HcConnection {
 
   _Channel _channel(int number) => _channels.putIfAbsent(number, _Channel.new);
 
-  /// Sends CLOSE for [channel] and lets the viewer go: completes when hc
-  /// says it let go too, or the connection ends.
-  Future<void> _closeViewer(int channel) {
+  /// Sends CLOSE for [channel] and lets its viewer or typist go: completes
+  /// when hc says it let go too, true, or when the program or the
+  /// connection ends first, false.
+  Future<bool> _closeViewer(int channel) {
     _viewers.remove(channel);
-    if (isClosed) return Future.value();
-    final closing = _closing[channel] ??= Completer<void>();
+    _typists.remove(channel);
+    if (isClosed) return Future.value(false);
+    final closing = _closing[channel] ??= Completer<bool>();
     _write(HcFrame(channel, HcFrameKind.close, Uint8List(0)));
     return closing.future;
+  }
+
+  /// Sends [bytes] typed on [channel], as frames of [kind].
+  void _type(int channel, int kind, List<int> bytes) {
+    final all = Uint8List.fromList(bytes);
+    // hc ends a connection that sends a frame above its limit.
+    for (var at = 0; at < all.length; at += HcFrame.maxPayload) {
+      final end = at + HcFrame.maxPayload;
+      _write(
+        HcFrame(
+          channel,
+          kind,
+          Uint8List.sublistView(all, at, end < all.length ? end : all.length),
+        ),
+      );
+    }
   }
 
   void _write(HcFrame frame) {
@@ -439,8 +540,12 @@ final class HcConnection {
       viewer._fail(error);
     }
     _viewers.clear();
+    for (final typist in _typists.values) {
+      typist._fail(error);
+    }
+    _typists.clear();
     for (final closing in _closing.values) {
-      closing.complete();
+      closing.complete(false);
     }
     _closing.clear();
     for (final channel in _channels.values) {
@@ -576,19 +681,8 @@ final class HcViewer {
         'a watching viewer never types into its terminal: attach with a size',
       );
     }
-    if (_ended || bytes.isEmpty) return;
-    final all = Uint8List.fromList(bytes);
-    // hc ends a connection that sends a frame above its limit.
-    for (var at = 0; at < all.length; at += HcFrame.maxPayload) {
-      final end = at + HcFrame.maxPayload;
-      _connection._write(
-        HcFrame(
-          _channel,
-          HcFrameKind.data,
-          Uint8List.sublistView(all, at, end < all.length ? end : all.length),
-        ),
-      );
-    }
+    if (_ended) return;
+    _connection._type(_channel, HcFrameKind.data, bytes);
   }
 
   /// Lets the terminal go: [events] ends, and hc drops the viewer, which
@@ -635,6 +729,91 @@ final class HcViewer {
     _ended = true;
     _controller.addError(error);
     unawaited(_controller.close());
+  }
+}
+
+/// Types into a terminal, from [HcConnection.typist], with the words and
+/// their Enter apart, so that a program looks at the terminal between them:
+/// `terminal.send` presses its Enter 200 ms after its paste whatever
+/// happened meanwhile, and one on a dialog that opened then answers it.
+///
+/// ```dart
+/// final typist = await gateway.typist('t7');
+/// typist.paste('Explain this repository.');
+/// await Future<void>.delayed(const Duration(milliseconds: 200));
+/// final now = await gateway.get('t7');
+/// if (now.status?.state != 'blocked') typist.enter();
+/// await typist.close();
+/// ```
+///
+/// hc takes what it types as what a terminal answers by itself, never as a
+/// person's keys (AUTOMATIC_INPUT, hc 0.1.18 on). So it leaves alone the
+/// terminal's size and every other viewer, and no `send` or `keys` waits for
+/// it. Nor does it wait: `send` still holds for a person's unfinished draft,
+/// refuses a `blocked` program and wraps another terminal's message, where a
+/// typist does none of these, and what another client sends between its paste
+/// and its Enter joins its words. A template's own `submit` key isn't read.
+final class HcTypist {
+  HcTypist._(this._connection, this._channel);
+
+  final HcConnection _connection;
+  final int _channel;
+  final _modes = HcPasteMode();
+  final _painted = Completer<void>()..future.ignore();
+  Future<bool>? _closed;
+  var _ended = false;
+
+  /// Whether nothing more goes in: its program or the connection ended, or
+  /// [close] was called.
+  bool get ended => _ended || _closed != null;
+
+  /// Pastes [text] as `terminal.send` does: between the marks of a bracketed
+  /// paste when the program asks for them, as its output last said, and with
+  /// no Enter after it. The mark that ends a paste is left out of [text].
+  /// Does nothing once it [ended], nor for an empty [text].
+  void paste(String text) {
+    final words = text.replaceAll('\x1b[201~', '');
+    if (ended || words.isEmpty) return;
+    _type(
+      utf8.encode(_modes.bracketed ? '\x1b[200~$words\x1b[201~' : words),
+    );
+  }
+
+  /// Presses Enter. Does nothing once it [ended].
+  void enter() {
+    if (!ended) _type(const [0x0d]);
+  }
+
+  /// Lets the terminal go. Completes with whether hc took all it typed: hc
+  /// reads what a client sends in order, so its answer to this comes once it
+  /// took everything before it for the program: at once, or behind a send of
+  /// hc's own under way in the terminal. False when the program or the
+  /// connection ended first: what was typed last may have gone in or not.
+  Future<bool> close() => _closed ??= _ended
+      ? Future.value(false)
+      : _connection._closeViewer(_channel);
+
+  void _type(List<int> bytes) =>
+      _connection._type(_channel, HcFrameKind.automaticInput, bytes);
+
+  void _onFrame(HcFrame frame) {
+    switch (frame.kind) {
+      case HcFrameKind.data:
+        _modes.add(frame.payload);
+        if (_modes.painted && !_painted.isCompleted) _painted.complete();
+      case HcFrameKind.close:
+        _connection._typists.remove(_channel);
+        _fail(
+          frame.payload.isEmpty
+              ? const HcUnavailableException('hc ended the typist\'s stream')
+              : const HcException('finished', 'the program ended'),
+        );
+    }
+  }
+
+  void _fail(Object error) {
+    _ended = true;
+    if (!_painted.isCompleted) _painted.completeError(error);
   }
 }
 

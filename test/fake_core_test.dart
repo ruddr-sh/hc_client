@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:hc_client/hc_client.dart';
@@ -6,6 +8,7 @@ import 'package:test/test.dart';
 
 import 'support/records.dart';
 import 'support/temp.dart';
+import 'support/viewers.dart';
 import 'support/waits.dart';
 
 void main() {
@@ -76,6 +79,65 @@ void main() {
 
   // `sun_path` less its NUL.
   final limit = Platform.isMacOS ? 103 : 107;
+
+  group(
+    'Given a core that answers an attach with a paint after it, on channel 5, and takes what is typed there only once let to,',
+    () {
+      late FakeHcCore core;
+      late HcConnection connection;
+      final typed = <String>[];
+      late Completer<void> letTo;
+
+      setUp(() async {
+        typed.clear();
+        letTo = Completer<void>();
+        core = await FakeHcCore.start();
+        addTearDown(core.stop);
+        core
+          ..onCall = ((method, params) => FakeHcReply(
+            attachResult(5, demoRecord('t1')),
+            after: [outputFrame(5, '\x1b[?2004h\x1b[?9001l')],
+          ))
+          ..onTyped = (channel, bytes) {
+            typed.add('$channel ${utf8.decode(bytes)}');
+            return letTo.future;
+          };
+        connection = await HcConnection.open(core.socketPath);
+        addTearDown(connection.close);
+      });
+
+      test(
+        'when a typist types "ls" there, '
+        'then the core hears it typed on channel 5, as that paint has it typed.',
+        () async {
+          final typist = await connection.typist('t1');
+
+          typist.paste('ls');
+          await until(() => typed.isNotEmpty, what: 'the paste');
+
+          expect(typed, ['5 \x1b[200~ls\x1b[201~']);
+        },
+      );
+
+      test(
+        'when a typist presses Enter and closes, '
+        'then its close is answered only once the core let that Enter in.',
+        () async {
+          final typist = await connection.typist('t1');
+          var closed = false;
+
+          typist.enter();
+          final closing = typist.close().then((_) => closed = true);
+          await connection.call('terminal.get', const {});
+          final before = closed;
+          letTo.complete();
+          await untilDone(closing, 'the close');
+
+          expect([before, closed], [false, true]);
+        },
+      );
+    },
+  );
 
   group('Given a temporary folder where the core\'s socket would take one '
       'byte more than this system takes,', () {
