@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- The repository moved to `ruddr-sh/hc_client`, and the package's links
+  point there. The code is unchanged.
+
 ## 0.6.0
 
 - `HcGateway.acrossRestart` runs a restart of the core, such as `hc update`,

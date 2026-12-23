@@ -3,8 +3,8 @@ description: >-
   An unofficial Dart client for herdr-core (hc): typed calls on its terminals,
   a live mirror of them that survives reconnects and core restarts, and fakes
   for testing.
-version: 0.6.0
-repository: https://github.com/marcelomendoncasoares/hc_client
+version: 0.6.1
+repository: https://github.com/ruddr-sh/hc_client
 topics:
   - herdr
   - terminal
