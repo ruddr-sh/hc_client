@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.4
+
+- `HcGateway.send` waits 75 s by default, `HcGateway.sendTimeout`, up from
+  60 s. From hc 0.1.20, a send to a terminal where someone left a draft
+  waits until 60 s after their last key, then pastes, waits 0.2 s before
+  Enter and watches up to 5 s for the program to start, so hc can take
+  65.2 s to answer. The call used to time out first while hc still typed
+  the text in.
+
 ## 0.5.3
 
 - `FakeHcCore.start` puts its socket in a short folder of its own, in

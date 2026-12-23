@@ -173,12 +173,13 @@ final class HcGateway {
 
   /// `terminal.send`: pastes [text] and presses Enter. hc refuses a blocked
   /// program with `blocked`. With [caller], another terminal sends it, and
-  /// hc wraps it as from that one (`<hc from="t7">…</hc>`).
+  /// hc wraps it as from that one (`<hc from="t7">…</hc>`). It waits
+  /// [sendTimeout] unless told otherwise.
   Future<HcSendResult> send(
     String terminal,
     String text, {
     String? caller,
-    Duration timeout = const Duration(seconds: 60),
+    Duration timeout = sendTimeout,
   }) async => HcSendResult.fromJson(
     _map(
       await call('terminal.send', {
@@ -296,9 +297,22 @@ final class HcGateway {
   }
 
   /// How long a call waits for hc's answer unless told otherwise: `run`
-  /// and `send` wait 60 s, since hc answers them once the program runs or
-  /// the text went in.
+  /// waits 60 s, since hc answers it once the program runs, and `send`
+  /// [sendTimeout].
   static const defaultTimeout = Duration(seconds: 30);
+
+  /// How long `send` waits for hc's answer unless told otherwise.
+  ///
+  /// From hc 0.1.20, a send to a terminal where someone left a draft waits
+  /// until they press Enter, Ctrl+C or Ctrl+U, or until 60 s after their
+  /// last key (`HC_DRAFT_MS`, or `draft_wait` in hc's config). The send then
+  /// pastes, waits 0.2 s before Enter, and watches up to 5 s for the program
+  /// to start working (`HC_STARTED_MS`), so hc can take 65.2 s to answer.
+  /// This default leaves room past that; a send queued behind another in
+  /// the same terminal also waits for that one. hc cancels a waiting send only when
+  /// its connection closes, and a timeout leaves the connection open, so
+  /// text whose call timed out can still go in.
+  static const sendTimeout = Duration(seconds: 75);
 
   /// Calls [method] on the live connection. Throws [HcUnavailableException]
   /// while disconnected, and [HcException] for hc's errors.

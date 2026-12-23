@@ -173,16 +173,19 @@ status as it changes: `dart run example/hc_client_example.dart app=demo`.
 | `connectTimeout` | 10 s | How long to wait for the socket and the handshake |
 | `log` | none | Where connection news goes |
 
-Each call also takes its own `timeout`: `run` and `send` wait 60 s by
-default, and the others `HcGateway.defaultTimeout`, 30 s.
+Each call also takes its own `timeout`. By default `run` waits 60 s, `send`
+`HcGateway.sendTimeout`, 75 s, and the others `HcGateway.defaultTimeout`,
+30 s. From hc 0.1.20, a send to a terminal holding someone's draft can take
+hc up to 65.2 s to answer: `sendTimeout` says why.
 
 ## Compatibility
 
-Tested against hc 0.1.18, protocol generation 1. At each connect, the client
-checks the core's `hello`: its generation, framed mode and the features you
-require. hc's API only grows, so an event type or notification the client
-doesn't know is let through unchanged, never treated as an error. The client
-never starts a core: it connects to one that's already running.
+Tested against hc 0.1.18 and 0.1.23, protocol generation 1. At each
+connect, the client checks the core's `hello`: its generation, framed mode
+and the features you require. hc's API only grows, so an event type or
+notification the client doesn't know is let through unchanged, never
+treated as an error. The client never starts a core: it connects to one
+that's already running.
 
 ## Test
 
