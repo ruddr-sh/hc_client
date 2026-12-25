@@ -404,7 +404,8 @@ final class HcGateway {
 
   /// Calls [method] on the live connection. Throws [HcUnavailableException]
   /// while disconnected, unless a restart holds it ([acrossRestart]), and
-  /// [HcException] for hc's errors.
+  /// for a call hc says it may have done, which is never made again; and
+  /// [HcException] for hc's refusals.
   Future<Object?> call(
     String method,
     Map<String, Object?> params, {
@@ -425,8 +426,7 @@ final class HcGateway {
   }
 
   /// Whether hc refused a call because its core is stopping or restarting,
-  /// so it began none of it. Its other `unavailable` errors don't tell: one
-  /// says the operation may already have completed.
+  /// so it began none of it. Its other `unavailable` errors don't tell.
   static bool _stopping(HcException error) =>
       error.kind == 'unavailable' && _stoppingWords.any(error.message.contains);
 

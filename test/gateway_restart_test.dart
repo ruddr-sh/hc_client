@@ -225,7 +225,7 @@ void main() {
 
     test(
       'when a program is run, and the core says it may already have run, '
-      'then that error comes, and the program is never run again.',
+      'then it fails as sent, and the program is never run again.',
       () async {
         core.onCall = (method, params) => throw FakeHcError(
           'unavailable',
@@ -240,7 +240,7 @@ void main() {
             core.calls.where((call) => call.$1 == 'terminal.run').length,
           ],
           [
-            isA<HcException>().having((e) => e.kind, 'kind', 'unavailable'),
+            isA<HcUnavailableException>().having((e) => e.sent, 'sent', true),
             1,
           ],
         );

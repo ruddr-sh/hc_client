@@ -96,7 +96,8 @@ final class HcConnection {
 
   /// Calls [method] and returns its `result`. Throws [HcException] for an
   /// error reply, and [HcUnavailableException] when the connection is or
-  /// goes down, or the reply takes longer than [timeout].
+  /// goes down, the reply takes longer than [timeout], or hc replies that
+  /// it may have done what it was asked ([HcUnavailableException.sent]).
   Future<Object?> call(
     String method,
     Map<String, Object?> params, {
@@ -129,16 +130,52 @@ final class HcConnection {
         'params': params,
       }),
     );
-    return completer.future.timeout(
-      timeout,
-      onTimeout: () {
-        _pending.remove(id);
-        throw HcUnavailableException(
-          '$method had no answer in ${timeout.inMilliseconds} ms',
+    return completer.future
+        .timeout(
+          timeout,
+          onTimeout: () {
+            _pending.remove(id);
+            throw HcUnavailableException(
+              '$method had no answer in ${timeout.inMilliseconds} ms',
+            );
+          },
+        )
+        .onError<HcException>(
+          (error, _) => throw HcUnavailableException(error.message),
+          test: (error) => !_looks.contains(method) && _mayHaveDone(error),
         );
-      },
-    );
   }
+
+  /// The calls that only look at hc's terminals: with nothing for them to
+  /// have done, their every error is a plain failure, to ask again.
+  static const _looks = {
+    'terminal.list',
+    'terminal.get',
+    'terminal.read',
+    'terminal.wait',
+  };
+
+  /// Whether hc says it may have done what it was asked. Its kind doesn't
+  /// tell, as a core that starts or stops answers `unavailable` too, having
+  /// done nothing: only its words do.
+  static bool _mayHaveDone(HcException error) =>
+      (error.kind == 'unavailable' || error.kind == 'internal') &&
+      _mayHaveDoneWords.any(error.message.contains);
+
+  static const _mayHaveDoneWords = [
+    // hc acts, then saves its terminals: that took more than 10 s, or, from
+    // hc 0.1.22, failed.
+    'the operation may already have completed',
+    // The same up to hc 0.1.21, once a full disk ended what saves them: each
+    // call acts and is answered so, until the core restarts.
+    'cannot save terminals: ',
+    // A call on a terminal of another machine: `lost the line to box during
+    // the call`, and `box didn't answer within 30 s`.
+    'during the call',
+    "didn't answer",
+    // `machine.exec`, whose command ran: `the core stopped during the exec`.
+    'during the exec',
+  ];
 
   /// Subscribes to the terminals carrying [labels]. The notifications that
   /// follow the snapshot arrive on [HcSubscription.notifications], in order,

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.0
+
+- Breaking: a call hc answers with an error that says it may have done it
+  throws `HcUnavailableException` with `sent` true, no longer an
+  `HcException`. A program that took it as a refusal typed the same words
+  twice. hc says so when:
+  - it acted, then couldn't save its terminals within 10 s, as on a slow
+    disk, or at all, as on a full one;
+  - another machine, where the terminal is, doesn't answer in time, or its
+    line drops during the call;
+  - the core stops during a `machine.exec`.
+- `list`, `get`, `read` and `terminal.wait` only look, so theirs stays an
+  `HcException`.
+
 ## 0.7.0
 
 - `HcGateway.typist` and `HcConnection.typist` give an `HcTypist`, which

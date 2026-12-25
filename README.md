@@ -42,9 +42,9 @@ and it depends only on the Dart SDK.
 - **`HcConnection`**, one framed connection to a core: JSON-RPC requests, and
   the event subscription on its own channel, with credit.
 - **Typed errors.** `HcException` carries hc's stable `kind`, such as
-  `not_found` or `blocked`. `HcUnavailableException` says whether a call
-  ever left the client. `HcProtocolException` means the core speaks another
-  protocol.
+  `not_found` or `blocked`, for a call hc refused. `HcUnavailableException`
+  is for one whose outcome is unknown, or that never left the client, and
+  says which. `HcProtocolException` means the core speaks another protocol.
 - **Fakes for tests**, in `package:hc_client/testing.dart`: `FakeHcCore`, a
   core in the test's own process that answers at exact points, and
   `ScratchCore`, a real core of the test's own that never reaches yours.

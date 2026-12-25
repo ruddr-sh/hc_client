@@ -25,9 +25,10 @@ final class HcException implements Exception {
       'HcException($kind: $message${hint == null ? '' : '; $hint'})';
 }
 
-/// The call never reached hc, or its answer never came back: there is no
-/// connection, it closed during the call, or the call timed out. Whether a
-/// call that was sent took effect is unknown.
+/// The call never reached hc, or no answer that settles it came back: there
+/// is no connection, it closed during the call, the call timed out, or hc
+/// answered that it may have done it, as when it acts and then can't save its
+/// terminals. Whether a call that was sent took effect is unknown.
 final class HcUnavailableException implements Exception {
   const HcUnavailableException(this.message, {this.sent = true});
 
