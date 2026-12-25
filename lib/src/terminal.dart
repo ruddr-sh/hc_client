@@ -163,14 +163,16 @@ final class HcTerminal {
 
   bool get live => state == 'live';
 
-  /// Whether its program finished with no one choosing it: nothing ran it
-  /// any more after hc's restart (`stopped_by_restart`), the host shut down
-  /// or its user logged out (`host_shutdown`), or its holder died
-  /// (`holder_lost`). The other reasons, `exited`, `killed` and the rest,
-  /// are the program's or someone's choice.
+  /// Whether its program finished with no one choosing it: hc was stopped,
+  /// as by `hc server stop`, and ended its terminals with it (`server_stop`),
+  /// nothing ran it any more after hc's restart (`stopped_by_restart`), the
+  /// host shut down or its user logged out (`host_shutdown`), or its holder
+  /// died (`holder_lost`). The other reasons, `exited`, `killed` and the
+  /// rest, are the program's or someone's choice.
   bool get lost => !live && _lostReasons.contains(reason);
 
   static const _lostReasons = {
+    'server_stop',
     'stopped_by_restart',
     'host_shutdown',
     'holder_lost',

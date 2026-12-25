@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+- `HcTerminal.lost` is true for a program that hc's own stop ended, as
+  `hc server stop` does (`server_stop`). It read as the program's own end, so
+  an app that brings back what a restart of hc ended left those down.
+
 ## 0.8.0
 
 - Breaking: a call hc answers with an error that says it may have done it
